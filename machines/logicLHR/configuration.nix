@@ -130,9 +130,19 @@ in
   # List services that you want to enable:
 
   # Enable the OpenSSH daemon.
+  # Key-only logins (root included, via the default prohibit-password), and
+  # post-quantum hybrid key exchange only. Keyboard-interactive is PAM password auth.
   services.openssh = {
     enable = true;
-    settings.PasswordAuthentication = false;
+    settings = {
+      PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+      KexAlgorithms = [
+        "mlkem768x25519-sha256"
+        "sntrup761x25519-sha512"
+        "sntrup761x25519-sha512@openssh.com"
+      ];
+    };
   };
 
   services.fail2ban = {
@@ -149,17 +159,17 @@ in
 
     virtualHosts = {
 
-      # /markets is ~/code/supraviz (started by hand with its ./run), behind
-      # the dev.acyclicresearch.org password
+      # /markets, the analyses, is suprabonds_prod's too, behind the
+      # dev.acyclicresearch.org password
       "suprabonds.org" = {
         hostName = "suprabonds.org";
         extraConfig = ''
           redir /markets /markets/
-          handle_path /markets/* {
+          handle /markets/* {
             basic_auth {
               tbrowne {$DEV_AUTH_HASH}
             }
-            reverse_proxy http://127.0.0.1:8090
+            reverse_proxy http://127.0.0.1:4001
           }
           handle {
             reverse_proxy http://127.0.0.1:4001
@@ -324,6 +334,39 @@ in
     };
   };
 
+  # suprabonds' compute node: the same build in its compute role, serving
+  # nothing, running only the calc DAG's heavy nodes (Oban queue analyses, in
+  # EXLA), capped and deprioritised so that they never starve the site.
+  # Logs:    journalctl -u suprabonds_compute -f
+  systemd.services.suprabonds_compute = {
+    description = "Suprabonds compute node (heavy analyses)";
+    wantedBy = [ "multi-user.target" ];
+    after    = [ "network-online.target" "postgresql.service" ];
+    wants    = [ "network-online.target" ];
+    requires = [ "postgresql.service" ];
+
+    path = [ pkgs.nix pkgs.git pkgs.bash ];
+    environment = {
+      MIX_ENV = "prod";
+      SUPRABONDS_ROLE = "compute";
+      POOL_SIZE = "3";
+    };
+
+    serviceConfig = {
+      User = "tbrowne";
+      WorkingDirectory = "/home/tbrowne/deploy/suprabonds";
+      EnvironmentFile = "/home/tbrowne/.config/suprabonds/prod.env";
+      ExecStart = "${pkgs.nix}/bin/nix develop --command mix run --no-halt";
+      Restart = "always";
+      RestartSec = 5;
+      MemoryMax = "1800M";
+      # a little swap for spikes, not gigabytes of thrashing before the OOM kill
+      MemorySwapMax = "256M";
+      CPUWeight = 20;
+      Nice = 10;
+    };
+  };
+
   # The Acyclic Research dev preview: MIX_ENV=dev with live reload, from the
   # working copy, on 127.0.0.1:4002, which Caddy serves as
   # dev.acyclicresearch.org behind a password.
@@ -380,6 +423,10 @@ in
       }
       {
         command = "/run/current-system/sw/bin/systemctl restart suprabonds_prod";
+        options = [ "NOPASSWD" ];
+      }
+      {
+        command = "/run/current-system/sw/bin/systemctl restart suprabonds_compute";
         options = [ "NOPASSWD" ];
       }
     ];
