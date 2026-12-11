@@ -159,18 +159,12 @@ in
 
     virtualHosts = {
 
-      # /markets, the analyses, is suprabonds_prod's too, behind the
-      # dev.acyclicresearch.org password
+      # /markets, the analyses, is suprabonds_prod's too, behind the site's
+      # own accounts
       "suprabonds.org" = {
         hostName = "suprabonds.org";
         extraConfig = ''
           redir /markets /markets/
-          handle /markets/* {
-            basic_auth {
-              tbrowne {$DEV_AUTH_HASH}
-            }
-            reverse_proxy http://127.0.0.1:4001
-          }
           handle {
             reverse_proxy http://127.0.0.1:4001
           }
